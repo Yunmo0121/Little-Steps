@@ -24,6 +24,7 @@ const document={querySelector:get,querySelectorAll(s){return s==='[data-tool]'?t
 const memory=new Map();
 const storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
 const sandbox=vm.createContext({document,localStorage:storage,window:{scrollTo(){},confirm(){return true},addEventListener(){}},console,setTimeout,Math,Date,Number,Set,Array,JSON});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'..','save-store.js'),'utf8'),sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8'),sandbox);
 const run=code=>vm.runInContext(code,sandbox);
 

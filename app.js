@@ -656,27 +656,12 @@ speedInput.addEventListener('input',()=>{
   document.querySelector('#speed-label').textContent=value<30?'Slow':value>72?'Fast':'Medium';
 });
 // === Season One: chapter progression, safe local saves, menu and story pages ===
-const STORE_KEY='little-steps-kristie-v03';
-const LEGACY_STORE_KEY='little-steps-kristie-v02';
 const screenNames=['menu','worldbook','collection','game','chapters','diary','settings','homebase','season2'];
-const defaultProgress=()=>({hasStarted:false,xp:0,completedChapters:[],chapterBest:{},stars:{},routeRecords:{},storySeen:{},chapter2StorySeen:false,activeChapter:1,lastPlayed:null});
+const {defaultProgress}=LittleStepsSaves;
 let progress=defaultProgress();
-let storageWorking=true;
 
-function readProgress(){
-  try{
-    const fresh=localStorage.getItem(STORE_KEY);
-    if(fresh)return JSON.parse(fresh);
-    const old=localStorage.getItem(LEGACY_STORE_KEY);
-    if(!old)return null;
-    const legacy=JSON.parse(old);
-    if(!legacy.hasStarted)return null;
-    // Import v0.2 Chapter 1 progress without erasing old saves.
-    return {...legacy,activeChapter:1,completedChapters:legacy.completed?[1]:[],
-      chapterBest:legacy.completed?{1:{steps:legacy.bestSteps,cost:legacy.bestCost}}:{},
-      xp:legacy.completed?Math.max(50,Number(legacy.xp)||0):0};
-  }catch(e){storageWorking=false;return null;}
-}
+// Looked up on every call: a browser that blocks storage throws on the name itself.
+const saveStore=LittleStepsSaves.createStore({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)},{cells:WIDTH*HEIGHT});
 // Corner counters intentionally derive from the same completed-chapter and star
 // records used by Robot Diary, so existing V0.7 saves remain compatible with the finale.
 function renderLittleGardenCorner(){
@@ -710,8 +695,7 @@ function saveProgress(){
     qValues:trained?qValues:null,trained,
     trainingHistory:trained?trainingHistory:[],episodeCount:trained?episodeCount:0,
     diaryEvents:[...diaryEvents],speed:Number(speedInput.value),lastPlayed:new Date().toISOString()};
-  try{localStorage.setItem(STORE_KEY,JSON.stringify(state));storageWorking=true;}
-  catch(e){storageWorking=false;}
+  saveStore.write(state);
   updateMenuStatus();
   renderLittleGardenCorner();
 }
@@ -748,12 +732,33 @@ function restoreFromSave(saved){
   message(`Welcome back, Kristie! Chapter ${activeChapter} remembers you. ♡`);
   return true;
 }
+/** Player-facing text about the save, for the menu hint and the Settings note. */
+function saveMessages(){
+  const {status,copyPending,copied,unsaved}=saveStore.state();
+  const chapter=`Chapter ${activeChapter}`;
+  let hint=progress.hasStarted?`Return to ${chapter} · ${chapterById(activeChapter).title}`:'Begin with the first little step';
+  let note='Your progress is saved in this browser only (not GitHub or other devices).';
+  if(copied)note+=' A copy of a damaged save is kept until you reset.';
+  if(copyPending){
+    hint=status==='repaired'?`${chapter} · some damaged details were reset`:progress.hasStarted?'Your latest save is damaged · using an older save':'Your last save is damaged · it will not be erased';
+    note='A damaged save was found. It will be copied before anything new is saved.';
+  }
+  if(status==='newer'){hint='This save needs a newer version · it will not be changed';note='The save in this browser comes from a newer version of the game. It is left unchanged, so new progress is not being saved.';}
+  if(status==='unavailable')hint='Storage is blocked · progress is not being saved';
+  if(unsaved){
+    hint=`${chapter} · progress is not being saved`;
+    if(copyPending)note='A damaged save could not be copied, so it is left unchanged and new progress is not being saved.';
+  }
+  if(status==='unavailable'||(unsaved&&!copyPending&&status!=='newer'))note='This browser is blocking local storage; your progress may not survive a refresh.';
+  return {hint,note};
+}
 function updateMenuStatus(){
   const resumeButton=document.querySelector('#continue-game');
   resumeButton.disabled=false;
   document.querySelector('#menu-resume-label').textContent=progress.hasStarted?'Continue Journey':'Start Journey';
-  document.querySelector('#continue-hint').textContent=progress.hasStarted?`Return to Chapter ${activeChapter} · ${chapterById(activeChapter).title}`:'Begin with the first little step';
-  document.querySelector('#storage-note').textContent=storageWorking?'Your progress is saved in this browser only (not GitHub or other devices).':'This browser is blocking local storage; your progress may not survive a refresh.';
+  const {hint,note}=saveMessages();
+  document.querySelector('#continue-hint').textContent=hint;
+  document.querySelector('#storage-note').textContent=note;
 }
 function updateWorldBook(){
   const label=document.querySelector('#worldbook-season1-progress');
@@ -935,7 +940,7 @@ function newAdventure(){
 }
 function continueAdventure(){
   if(!progress.hasStarted){newAdventure();return;}
-  cancelRun();const saved=readProgress();
+  cancelRun();const saved=saveStore.load();
   if(saved)restoreFromSave(saved);
   else{renderChapterHeader();renderMap();}
   showScreen('game');
@@ -1211,8 +1216,8 @@ document.querySelector('#menu-speed').addEventListener('input',e=>{speedInput.va
 speedInput.addEventListener('change',()=>{syncSpeed();saveProgress();});
 document.querySelector('#erase-save').addEventListener('click',()=>{
   if(!window.confirm('Erase Kristie’s saved adventure on this browser? This cannot be undone.'))return;
-  try{localStorage.removeItem(STORE_KEY);localStorage.removeItem(LEGACY_STORE_KEY);localStorage.removeItem(TUTORIAL_KEY);localStorage.removeItem('little-steps-home-v11');tutorialSeen=false;
-    if(typeof resetHomeBase==='function')resetHomeBase(false);}catch(e){storageWorking=false;}
+  try{saveStore.erase();localStorage.removeItem(TUTORIAL_KEY);localStorage.removeItem('little-steps-home-v11');tutorialSeen=false;
+    if(typeof resetHomeBase==='function')resetHomeBase(false);}catch(e){/* storage blocked: the Settings note says so */}
   progress=defaultProgress();activeChapter=1;
   cancelRun();initMap();clearLearning();clearVisualization();resetMetrics();renderMap();
   diaryEvents.splice(0);renderDiaryEvents();renderChapterHeader();updateMenuStatus();showScreen('menu');
@@ -1243,16 +1248,9 @@ document.querySelectorAll('[data-encourage]').forEach(b=>b.addEventListener('cli
 
 // Bootstrap. Migrate older V0.2 progress where available.
 initMap();
-const stored=readProgress();
+const stored=saveStore.load();
 if(stored?.hasStarted){
-  const chapters=Array.isArray(stored.completedChapters)?stored.completedChapters.filter(x=>Number.isInteger(x)&&x>=1&&x<=5):[];
-  const best=stored.chapterBest&&typeof stored.chapterBest==='object'&&!Array.isArray(stored.chapterBest)?stored.chapterBest:{};
-  progress={...defaultProgress(),hasStarted:true,xp:Number(stored.xp)||0,
-    completedChapters:[...new Set(chapters)].sort((a,b)=>a-b),chapterBest:best,
-    stars:stored.stars&&typeof stored.stars==='object'&&!Array.isArray(stored.stars)?stored.stars:{},
-    routeRecords:stored.routeRecords&&typeof stored.routeRecords==='object'&&!Array.isArray(stored.routeRecords)?stored.routeRecords:{},
-    storySeen:{...(stored.storySeen&&typeof stored.storySeen==='object'?stored.storySeen:{}),...(stored.chapter2StorySeen?{2:true}:{})},chapter2StorySeen:!!stored.chapter2StorySeen,
-    activeChapter:Number.isInteger(stored.activeChapter)?stored.activeChapter:1,lastPlayed:stored.lastPlayed||null};
+  progress=LittleStepsSaves.toProgress(stored);
   if(!restoreFromSave(stored))progress=defaultProgress();
 }
 renderChapterHeader();renderMap();drawChart();renderDiaryEvents();syncSpeed();updateMenuStatus();refreshManualControls();updateRouteComparison();showScreen('menu');
