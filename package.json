@@ -1,0 +1,12 @@
+{
+  "name": "little-steps",
+  "private": true,
+  "description": "Development scripts only. The game itself has no dependencies and no build step.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test \"tests/*.cjs\" \"tests/save/*.test.cjs\" \"tests/gameplay/*.test.cjs\"",
+    "test:save": "node --test \"tests/save/*.test.cjs\"",
+    "test:browser": "node --test \"tests/browser/*.test.cjs\""
+  },
+  "devDependencies": { "playwright-core": "^1.50.0" }
+}
